@@ -1,11 +1,41 @@
-.vscode/
-.DS_Store
+# Python
 __pycache__/
-*-checkpoint.ipynb
-.venv
-*.egg*
-build/*
-_C.*
-outputs/*
-checkpoints/*.pt
-demo/backend/checkpoints/*.pt
+*.py[cod]
+*.pyo
+
+# Conda / virtual environments
+.venv/
+venv/
+env/
+
+# PyTorch / model weights
+*.pt
+*.pth
+*.onnx
+
+# YOLO generated results
+runs/
+
+# SAM2 generated cache
+.cache/
+
+# Python package metadata
+*.egg-info/
+
+# Temporary SAM2 test result
+car_sam2_result.png
+
+# IDE
+.vscode/
+.idea/
+
+# Python temporary files
+*.log
+
+# System files
+.DS_Store
+Thumbs.db
+
+# Project images and generated results
+results/
+images/

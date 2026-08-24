@@ -1,224 +1,937 @@
-# SAM 2: Segment Anything in Images and Videos
+# YOLOv7 + SAM2 Vehicle Segmentation
 
-**[AI at Meta, FAIR](https://ai.meta.com/research/)**
+一个基于 **YOLOv7 + SAM2** 的车辆检测与实例分割项目。
 
-[Nikhila Ravi](https://nikhilaravi.com/), [Valentin Gabeur](https://gabeur.github.io/), [Yuan-Ting Hu](https://scholar.google.com/citations?user=E8DVVYQAAAAJ&hl=en), [Ronghang Hu](https://ronghanghu.com/), [Chaitanya Ryali](https://scholar.google.com/citations?user=4LWx24UAAAAJ&hl=en), [Tengyu Ma](https://scholar.google.com/citations?user=VeTSl0wAAAAJ&hl=en), [Haitham Khedr](https://hkhedr.com/), [Roman Rädle](https://scholar.google.de/citations?user=Tpt57v0AAAAJ&hl=en), [Chloe Rolland](https://scholar.google.com/citations?hl=fr&user=n-SnMhoAAAAJ), [Laura Gustafson](https://scholar.google.com/citations?user=c8IpF9gAAAAJ&hl=en), [Eric Mintun](https://ericmintun.github.io/), [Junting Pan](https://junting.github.io/), [Kalyan Vasudev Alwala](https://scholar.google.co.in/citations?user=m34oaWEAAAAJ&hl=en), [Nicolas Carion](https://www.nicolascarion.com/), [Chao-Yuan Wu](https://chaoyuan.org/), [Ross Girshick](https://www.rossgirshick.info/), [Piotr Dollár](https://pdollar.github.io/), [Christoph Feichtenhofer](https://feichtenhofer.github.io/)
+本项目将目标检测与提示式分割结合起来，形成完整的车辆视觉处理流程：
 
-[[`Paper`](https://ai.meta.com/research/publications/sam-2-segment-anything-in-images-and-videos/)] [[`Project`](https://ai.meta.com/sam2)] [[`Demo`](https://sam2.metademolab.com/)] [[`Dataset`](https://ai.meta.com/datasets/segment-anything-video)] [[`Blog`](https://ai.meta.com/blog/segment-anything-2)] [[`BibTeX`](#citing-sam-2)]
+```text
+Input Image
+     ↓
+YOLOv7 Vehicle Detection
+     ↓
+Bounding Box + Confidence
+     ↓
+Confidence Filtering
+     ↓
+SAM2 Prompt
+     ↓
+Vehicle Instance Segmentation
+     ↓
+Vehicle Mask / Transparent PNG
+     ↓
+Visualization
+```
 
-![SAM 2 architecture](assets/model_diagram.png?raw=true)
+核心思想：
 
-**Segment Anything Model 2 (SAM 2)** is a foundation model towards solving promptable visual segmentation in images and videos. We extend SAM to video by considering images as a video with a single frame. The model design is a simple transformer architecture with streaming memory for real-time video processing. We build a model-in-the-loop data engine, which improves model and data via user interaction, to collect [**our SA-V dataset**](https://ai.meta.com/datasets/segment-anything-video), the largest video segmentation dataset to date. SAM 2 trained on our data provides strong performance across a wide range of tasks and visual domains.
+> **YOLOv7 负责“找车”，SAM2 负责“分车”。**
 
-![SA-V dataset](assets/sa_v_dataset.jpg?raw=true)
+---
 
-## Latest updates
+## ✨ 项目特点
 
-**12/11/2024 -- full model compilation for a major VOS speedup and a new `SAM2VideoPredictor` to better handle multi-object tracking**
+* 使用 YOLOv7 检测图像中的车辆
+* 根据 YOLOv7 的 Bounding Box 自动生成 SAM2 Prompt
+* 使用 SAM2 对每辆车辆进行实例级分割
+* 支持单张图片处理
+* 支持文件夹批量处理
+* 支持 YOLOv7 置信度阈值过滤
+* 输出单车辆 Mask
+* 输出透明背景车辆 PNG
+* 输出多车辆合并 Mask
+* 提供 Original / YOLOv7 / YOLOv7 + SAM2 三阶段可视化结果
+* 支持 NVIDIA GPU + CUDA 加速
 
-- We now support `torch.compile` of the entire SAM 2 model on videos, which can be turned on by setting `vos_optimized=True` in `build_sam2_video_predictor`, leading to a major speedup for VOS inference.
-- We update the implementation of `SAM2VideoPredictor` to support independent per-object inference, allowing us to relax the assumption of prompting for multi-object tracking and adding new objects after tracking starts.
-- See [`RELEASE_NOTES.md`](RELEASE_NOTES.md) for full details.
+---
 
-**09/30/2024 -- SAM 2.1 Developer Suite (new checkpoints, training code, web demo) is released**
+## 🧠 YOLOv7 + SAM2 工作流程
 
-- A new suite of improved model checkpoints (denoted as **SAM 2.1**) are released. See [Model Description](#model-description) for details.
-  * To use the new SAM 2.1 checkpoints, you need the latest model code from this repo. If you have installed an earlier version of this repo, please first uninstall the previous version via `pip uninstall SAM-2`, pull the latest code from this repo (with `git pull`), and then reinstall the repo following [Installation](#installation) below.
-- The training (and fine-tuning) code has been released. See [`training/README.md`](training/README.md) on how to get started.
-- The frontend + backend code for the SAM 2 web demo has been released. See [`demo/README.md`](demo/README.md) for details.
+```text
+                  Input Image
+                       │
+                       ▼
+                  ┌─────────┐
+                  │ YOLOv7  │
+                  └─────────┘
+                       │
+                       ▼
+              Vehicle Detection
+                       │
+             ┌─────────┴─────────┐
+             │                   │
+        Bounding Box        Confidence
+             │                   │
+             └─────────┬─────────┘
+                       │
+                Confidence Filter
+                       │
+                       ▼
+                  ┌─────────┐
+                  │  SAM2   │
+                  └─────────┘
+                       │
+                       ▼
+              Vehicle Instance Mask
+                       │
+            ┌──────────┼──────────┐
+            │          │          │
+            ▼          ▼          ▼
+        Mask PNG   Transparent   Visualization
+                    Vehicle
+```
 
-## Installation
+### 简单理解
 
-SAM 2 needs to be installed first before use. The code requires `python>=3.10`, as well as `torch>=2.5.1` and `torchvision>=0.20.1`. Please follow the instructions [here](https://pytorch.org/get-started/locally/) to install both PyTorch and TorchVision dependencies. You can install SAM 2 on a GPU machine using:
+YOLOv7 可以告诉系统：
+
+```text
+这里有一辆车
+```
+
+并给出一个矩形框：
+
+```text
+Bounding Box
+```
+
+SAM2 再利用这个 Bounding Box 作为 Prompt，进一步判断：
+
+```text
+矩形框中的哪些像素真正属于车辆
+```
+
+最终得到更加精确的车辆 Mask。
+
+---
+
+# 📊 项目效果
+
+本项目使用以下 4 张车辆场景图片进行测试：
+
+```text
+porsche1.png
+porsche2.png
+porsche3.png
+porsche4.png
+```
+
+当前测试结果：
+
+| Image        | Vehicle Instances |
+| ------------ | ----------------: |
+| porsche1.png |                11 |
+| porsche2.png |                 2 |
+| porsche3.png |                 3 |
+| porsche4.png |                 4 |
+| **Total**    |            **20** |
+
+其中 `porsche1.png` 共处理 11 个车辆实例。
+
+默认 YOLOv7 置信度阈值为：
+
+```text
+0.5
+```
+
+即：
+
+```text
+confidence < 0.5
+        ↓
+      Skip
+
+confidence >= 0.5
+        ↓
+      SAM2
+```
+
+例如：
+
+```text
+0.278 → Skip
+0.775 → Keep
+```
+
+---
+
+# 🖼️ 可视化结果
+
+项目提供三阶段可视化：
+
+```text
+Original Image
+      ↓
+YOLOv7 Vehicle Detection
+      ↓
+YOLOv7 + SAM2 Segmentation
+```
+
+每张展示图用于直观比较：
+
+1. 原始图片
+2. YOLOv7 车辆检测框
+3. YOLOv7 + SAM2 车辆分割结果
+
+### Porsche 1
+
+![Porsche 1](assets/demo/porsche1_github.png)
+
+### Porsche 2
+
+![Porsche 2](assets/demo/porsche2_github.png)
+
+### Porsche 3
+
+![Porsche 3](assets/demo/porsche3_github.png)
+
+### Porsche 4
+
+![Porsche 4](assets/demo/porsche4_github.png)
+
+---
+
+# 🏗️ 项目结构
+
+当前仓库是在 SAM2 官方项目基础上加入 YOLOv7 车辆检测与分割相关代码。
+
+核心新增代码包括：
+
+```text
+D:\sam2
+│
+├── README.md
+├── .gitignore
+│
+├── batch_vehicle_yolo_sam2.py
+├── multi_vehicle_yolo_sam2.py
+├── test_image_sam2.py
+├── threshold_experiment.py
+├── threshold_metrics.py
+├── visualize_yolo_sam2.py
+├── yolo_sam2.py
+│
+├── assets/
+│   ├── model_diagram.png
+│   ├── sa_v_dataset.jpg
+│   └── demo/
+│       ├── porsche1_github.png
+│       ├── porsche2_github.png
+│       ├── porsche3_github.png
+│       └── porsche4_github.png
+│
+├── checkpoints/
+│   ├── download_ckpts.sh
+│   └── sam2.1_hiera_small.pt
+│
+├── images/
+│   ├── car.jpg
+│   └── batch/
+│       ├── porsche1.png
+│       ├── porsche2.png
+│       ├── porsche3.png
+│       └── porsche4.png
+│
+├── results/
+│   ├── batch_vehicle/
+│   ├── github_visualization/
+│   ├── multi_vehicle/
+│   └── paper_visualization/
+│
+├── sam2/
+├── demo/
+├── notebooks/
+├── training/
+├── tools/
+└── sav_dataset/
+```
+
+其中：
+
+```text
+batch_vehicle_yolo_sam2.py
+```
+
+用于批量车辆分割。
+
+```text
+multi_vehicle_yolo_sam2.py
+```
+
+用于单张图片中的多车辆 YOLOv7 + SAM2 分割。
+
+```text
+visualize_yolo_sam2.py
+```
+
+用于生成 GitHub 项目展示图片。
+
+```text
+threshold_experiment.py
+threshold_metrics.py
+```
+
+用于研究 YOLOv7 车辆检测的置信度阈值。
+
+---
+
+# 💻 环境
+
+## Hardware
+
+本项目实际测试环境：
+
+```text
+GPU: NVIDIA GeForce RTX 4060 Laptop GPU
+GPU Memory: 8 GB
+OS: Windows
+```
+
+## Software
+
+主要环境：
+
+```text
+Python: 3.10.x
+PyTorch: 2.6.0+cu124
+CUDA: 12.4 PyTorch build
+OpenCV: 5.0.0
+```
+
+SAM2 使用：
+
+```text
+sam2.1_hiera_small.pt
+```
+
+---
+
+# 📦 安装
+
+## 1. 创建 Conda 环境
 
 ```bash
-git clone https://github.com/facebookresearch/sam2.git && cd sam2
+conda create -n sam2 python=3.10 -y
+conda activate sam2
+```
 
+---
+
+## 2. 安装 PyTorch
+
+根据自己的 NVIDIA GPU 和 CUDA 环境安装对应版本的 PyTorch。
+
+检查 CUDA 是否可用：
+
+```bash
+python -c "import torch; print(torch.__version__); print(torch.cuda.is_available())"
+```
+
+如果 GPU 正常，应看到类似：
+
+```text
+2.6.0+cu124
+True
+```
+
+---
+
+## 3. 安装项目依赖
+
+进入项目目录：
+
+```bash
+cd D:\sam2
+```
+
+安装项目：
+
+```bash
 pip install -e .
 ```
-If you are installing on Windows, it's strongly recommended to use [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/install) with Ubuntu.
 
-To use the SAM 2 predictor and run the example notebooks, `jupyter` and `matplotlib` are required and can be installed by:
-
-```bash
-pip install -e ".[notebooks]"
-```
-
-Note:
-1. It's recommended to create a new Python environment via [Anaconda](https://www.anaconda.com/) for this installation and install PyTorch 2.5.1 (or higher) via `pip` following https://pytorch.org/. If you have a PyTorch version lower than 2.5.1 in your current environment, the installation command above will try to upgrade it to the latest PyTorch version using `pip`.
-2. The step above requires compiling a custom CUDA kernel with the `nvcc` compiler. If it isn't already available on your machine, please install the [CUDA toolkits](https://developer.nvidia.com/cuda-toolkit-archive) with a version that matches your PyTorch CUDA version.
-3. If you see a message like `Failed to build the SAM 2 CUDA extension` during installation, you can ignore it and still use SAM 2 (some post-processing functionality may be limited, but it doesn't affect the results in most cases).
-
-Please see [`INSTALL.md`](./INSTALL.md) for FAQs on potential issues and solutions.
-
-## Getting Started
-
-### Download Checkpoints
-
-First, we need to download a model checkpoint. All the model checkpoints can be downloaded by running:
+其他常用依赖：
 
 ```bash
-cd checkpoints && \
-./download_ckpts.sh && \
-cd ..
+pip install opencv-python
+pip install pandas
+pip install requests
+pip install scipy
+pip install matplotlib
 ```
 
-or individually from:
+如果 PyPI 连接速度较慢，可以使用国内镜像，例如：
 
-- [sam2.1_hiera_tiny.pt](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt)
-- [sam2.1_hiera_small.pt](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_small.pt)
-- [sam2.1_hiera_base_plus.pt](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt)
-- [sam2.1_hiera_large.pt](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt)
+```bash
+pip install opencv-python -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
 
-(note that these are the improved checkpoints denoted as SAM 2.1; see [Model Description](#model-description) for details.)
+---
 
-Then SAM 2 can be used in a few lines as follows for image and video prediction.
+# 📥 模型
 
-### Image prediction
+## YOLOv7
 
-SAM 2 has all the capabilities of [SAM](https://github.com/facebookresearch/segment-anything) on static images, and we provide image prediction APIs that closely resemble SAM for image use cases. The `SAM2ImagePredictor` class has an easy interface for image prompting.
+项目使用 YOLOv7 预训练模型：
+
+```text
+yolov7.pt
+```
+
+模型文件不需要提交到 GitHub。
+
+`.gitignore` 已经忽略：
+
+```text
+*.pt
+```
+
+使用时将模型放在本地对应位置，并在代码中配置路径。
+
+---
+
+## SAM2
+
+项目使用：
+
+```text
+sam2.1_hiera_small.pt
+```
+
+当前模型位于：
+
+```text
+checkpoints/
+└── sam2.1_hiera_small.pt
+```
+
+同样，由于模型文件较大，GitHub 不提交该权重。
+
+SAM2 配置：
+
+```text
+sam2/configs/sam2.1/sam2.1_hiera_s.yaml
+```
+
+---
+
+# 🚗 使用方法
+
+## 方法一：单张图片
+
+可以运行：
+
+```bash
+python multi_vehicle_yolo_sam2.py
+```
+
+程序主要完成：
+
+```text
+读取图片
+   ↓
+YOLOv7 Vehicle Detection
+   ↓
+Confidence Filtering
+   ↓
+获取 Vehicle Bounding Box
+   ↓
+SAM2 Segmentation
+   ↓
+保存 Vehicle Mask
+   ↓
+保存透明车辆图片
+```
+
+---
+
+## 方法二：批量车辆分割
+
+首先准备图片：
+
+```text
+images/
+└── batch/
+    ├── porsche1.png
+    ├── porsche2.png
+    ├── porsche3.png
+    └── porsche4.png
+```
+
+然后运行：
+
+```bash
+python batch_vehicle_yolo_sam2.py
+```
+
+输出结果保存在：
+
+```text
+results/batch_vehicle/
+```
+
+例如：
+
+```text
+results/batch_vehicle/
+└── porsche1/
+    ├── vehicle_1.png
+    ├── vehicle_1_mask.png
+    ├── vehicle_2.png
+    ├── vehicle_2_mask.png
+    ├── ...
+    ├── vehicle_11.png
+    ├── vehicle_11_mask.png
+    ├── all_vehicles.png
+    └── all_vehicles_mask.png
+```
+
+---
+
+# 🔍 YOLOv7 置信度阈值
+
+本项目默认：
 
 ```python
-import torch
-from sam2.build_sam import build_sam2
-from sam2.sam2_image_predictor import SAM2ImagePredictor
-
-checkpoint = "./checkpoints/sam2.1_hiera_large.pt"
-model_cfg = "configs/sam2.1/sam2.1_hiera_l.yaml"
-predictor = SAM2ImagePredictor(build_sam2(model_cfg, checkpoint))
-
-with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-    predictor.set_image(<your_image>)
-    masks, _, _ = predictor.predict(<input_prompts>)
+CONF_THRESHOLD = 0.5
 ```
 
-Please refer to the examples in [image_predictor_example.ipynb](./notebooks/image_predictor_example.ipynb) (also in Colab [here](https://colab.research.google.com/github/facebookresearch/sam2/blob/main/notebooks/image_predictor_example.ipynb)) for static image use cases.
+工作逻辑：
 
-SAM 2 also supports automatic mask generation on images just like SAM. Please see [automatic_mask_generator_example.ipynb](./notebooks/automatic_mask_generator_example.ipynb) (also in Colab [here](https://colab.research.google.com/github/facebookresearch/sam2/blob/main/notebooks/automatic_mask_generator_example.ipynb)) for automatic mask generation in images.
+```text
+YOLOv7 Detection
+       │
+       ▼
+Confidence < 0.5
+       │
+       ▼
+     Ignore
 
-### Video prediction
 
-For promptable segmentation and tracking in videos, we provide a video predictor with APIs for example to add prompts and propagate masklets throughout a video. SAM 2 supports video inference on multiple objects and uses an inference state to keep track of the interactions in each video.
+YOLOv7 Detection
+       │
+       ▼
+Confidence >= 0.5
+       │
+       ▼
+     Keep
+       │
+       ▼
+      SAM2
+```
+
+这样可以先过滤低置信度检测结果，再把较可靠的车辆 Bounding Box 交给 SAM2。
+
+---
+
+# 📈 阈值实验
+
+项目提供：
+
+```text
+threshold_experiment.py
+threshold_metrics.py
+```
+
+用于分析不同 YOLOv7 confidence threshold 对 Precision 和 Recall 的影响。
+
+核心思想：
+
+```text
+Low Threshold
+    ↓
+更多目标进入 SAM2
+    ↓
+Recall 可能提高
+    ↓
+但 False Positive 也可能增加
+```
+
+而较高阈值：
+
+```text
+High Threshold
+    ↓
+过滤更多低置信度目标
+    ↓
+Precision 可能提高
+    ↓
+但 Recall 可能下降
+```
+
+因此置信度阈值需要根据实际任务进行选择。
+
+---
+
+# 🎯 YOLOv7 与 SAM2 的作用区别
+
+## YOLOv7
+
+YOLOv7 主要输出：
+
+```text
+Class
+Confidence
+Bounding Box
+```
+
+例如：
+
+```text
+Vehicle
+Confidence = 0.963
+Bounding Box = [x1, y1, x2, y2]
+```
+
+YOLOv7 解决的是：
+
+> **目标在哪里？**
+
+---
+
+## SAM2
+
+SAM2 使用 YOLOv7 的 Bounding Box 作为 Prompt。
+
+```text
+YOLO Bounding Box
+       ↓
+      SAM2
+       ↓
+Vehicle Mask
+```
+
+SAM2 解决的是：
+
+> **这个目标具体占据哪些像素？**
+
+因此，两者结合后：
+
+```text
+YOLOv7
+Detection
++
+SAM2
+Segmentation
+=
+Vehicle Instance Segmentation
+```
+
+---
+
+# 🧪 当前实验结果
+
+当前项目已经完成：
+
+```text
+YOLOv7 Vehicle Detection
+          +
+Confidence Threshold
+          +
+SAM2 Prompt-based Segmentation
+```
+
+测试数据：
+
+```text
+porsche1.png
+porsche2.png
+porsche3.png
+porsche4.png
+```
+
+当前处理车辆实例：
+
+```text
+porsche1 → 11
+porsche2 → 2
+porsche3 → 3
+porsche4 → 4
+
+Total → 20
+```
+
+SAM2 输出的 score 用于描述模型对候选 mask 的评分。
+
+注意：
+
+> SAM2 score 不等同于目标检测中的 Precision、Recall 或 IoU。
+
+---
+
+# 📁 Git 管理
+
+本项目不提交大型模型和实验生成文件。
+
+`.gitignore` 忽略：
+
+```text
+*.pt
+*.pth
+*.onnx
+results/
+images/
+runs/
+__pycache__/
+*.egg-info/
+```
+
+其中：
+
+```text
+images/
+```
+
+保存本地测试图片。
+
+```text
+results/
+```
+
+保存实验和生成结果。
+
+这些文件不会上传到 GitHub。
+
+项目最终用于 GitHub 展示的精选结果图片位于：
+
+```text
+assets/demo/
+```
+
+因此 README 可以直接显示这些图片。
+
+---
+
+# ⚠ PyTorch 兼容性
+
+部分较旧的 YOLOv7 代码使用：
 
 ```python
-import torch
-from sam2.build_sam import build_sam2_video_predictor
-
-checkpoint = "./checkpoints/sam2.1_hiera_large.pt"
-model_cfg = "configs/sam2.1/sam2.1_hiera_l.yaml"
-predictor = build_sam2_video_predictor(model_cfg, checkpoint)
-
-with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-    state = predictor.init_state(<your_video>)
-
-    # add new prompts and instantly get the output on the same frame
-    frame_idx, object_ids, masks = predictor.add_new_points_or_box(state, <your_prompts>):
-
-    # propagate the prompts to get masklets throughout the video
-    for frame_idx, object_ids, masks in predictor.propagate_in_video(state):
-        ...
+torch.load()
 ```
 
-Please refer to the examples in [video_predictor_example.ipynb](./notebooks/video_predictor_example.ipynb) (also in Colab [here](https://colab.research.google.com/github/facebookresearch/sam2/blob/main/notebooks/video_predictor_example.ipynb)) for details on how to add click or box prompts, make refinements, and track multiple objects in videos.
+而 PyTorch 2.6 修改了 `torch.load()` 默认的 `weights_only` 行为。
 
-## Load from 🤗 Hugging Face
+如果加载可信的 YOLOv7 权重时出现类似：
 
-Alternatively, models can also be loaded from [Hugging Face](https://huggingface.co/models?search=facebook/sam2) (requires `pip install huggingface_hub`).
+```text
+_pickle.UnpicklingError:
+Weights only load failed
+```
 
-For image prediction:
+需要根据实际报错检查对应的模型加载代码。
+
+对于可信来源的模型文件，可以根据 YOLOv7 代码情况使用：
 
 ```python
-import torch
-from sam2.sam2_image_predictor import SAM2ImagePredictor
-
-predictor = SAM2ImagePredictor.from_pretrained("facebook/sam2-hiera-large")
-
-with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-    predictor.set_image(<your_image>)
-    masks, _, _ = predictor.predict(<input_prompts>)
+torch.load(
+    w,
+    map_location=map_location,
+    weights_only=False
+)
 ```
 
-For video prediction:
+不要对来源不明的模型文件关闭安全限制。
 
-```python
-import torch
-from sam2.sam2_video_predictor import SAM2VideoPredictor
+---
 
-predictor = SAM2VideoPredictor.from_pretrained("facebook/sam2-hiera-large")
+# 🚀 后续扩展
 
-with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-    state = predictor.init_state(<your_video>)
+当前项目完成：
 
-    # add new prompts and instantly get the output on the same frame
-    frame_idx, object_ids, masks = predictor.add_new_points_or_box(state, <your_prompts>):
-
-    # propagate the prompts to get masklets throughout the video
-    for frame_idx, object_ids, masks in predictor.propagate_in_video(state):
-        ...
+```text
+YOLOv7
+   +
+SAM2
+   ↓
+Vehicle Instance Segmentation
 ```
 
-## Model Description
+后续可以进一步扩展。
 
-### SAM 2.1 checkpoints
+## 1. 视频车辆分割
 
-The table below shows the improved SAM 2.1 checkpoints released on September 29, 2024.
-|      **Model**       | **Size (M)** |    **Speed (FPS)**     | **SA-V test (J&F)** | **MOSE val (J&F)** | **LVOS v2 (J&F)** |
-| :------------------: | :----------: | :--------------------: | :-----------------: | :----------------: | :---------------: |
-|   sam2.1_hiera_tiny <br /> ([config](sam2/configs/sam2.1/sam2.1_hiera_t.yaml), [checkpoint](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt))    |     38.9     |          91.2          |        76.5         |        71.8        |       77.3        |
-|   sam2.1_hiera_small <br /> ([config](sam2/configs/sam2.1/sam2.1_hiera_s.yaml), [checkpoint](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_small.pt))   |      46      |          84.8          |        76.6         |        73.5        |       78.3        |
-| sam2.1_hiera_base_plus <br /> ([config](sam2/configs/sam2.1/sam2.1_hiera_b+.yaml), [checkpoint](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt)) |     80.8     |        64.1          |        78.2         |        73.7        |       78.2        |
-|   sam2.1_hiera_large <br /> ([config](sam2/configs/sam2.1/sam2.1_hiera_l.yaml), [checkpoint](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt))   |    224.4     |          39.5          |        79.5         |        74.6        |       80.6        |
+```text
+Video
+  ↓
+YOLOv7
+  ↓
+SAM2
+  ↓
+Frame-by-frame Segmentation
+```
 
-### SAM 2 checkpoints
+---
 
-The previous SAM 2 checkpoints released on July 29, 2024 can be found as follows:
+## 2. 车辆跟踪
 
-|      **Model**       | **Size (M)** |    **Speed (FPS)**     | **SA-V test (J&F)** | **MOSE val (J&F)** | **LVOS v2 (J&F)** |
-| :------------------: | :----------: | :--------------------: | :-----------------: | :----------------: | :---------------: |
-|   sam2_hiera_tiny <br /> ([config](sam2/configs/sam2/sam2_hiera_t.yaml), [checkpoint](https://dl.fbaipublicfiles.com/segment_anything_2/072824/sam2_hiera_tiny.pt))   |     38.9     |          91.5          |        75.0         |        70.9        |       75.3        |
-|   sam2_hiera_small <br /> ([config](sam2/configs/sam2/sam2_hiera_s.yaml), [checkpoint](https://dl.fbaipublicfiles.com/segment_anything_2/072824/sam2_hiera_small.pt))   |      46      |          85.6          |        74.9         |        71.5        |       76.4        |
-| sam2_hiera_base_plus <br /> ([config](sam2/configs/sam2/sam2_hiera_b+.yaml), [checkpoint](https://dl.fbaipublicfiles.com/segment_anything_2/072824/sam2_hiera_base_plus.pt)) |     80.8     |     64.8    |        74.7         |        72.8        |       75.8        |
-|   sam2_hiera_large <br /> ([config](sam2/configs/sam2/sam2_hiera_l.yaml), [checkpoint](https://dl.fbaipublicfiles.com/segment_anything_2/072824/sam2_hiera_large.pt))   |    224.4     | 39.7 |        76.0         |        74.6        |       79.8        |
+可以加入：
 
-Speed measured on an A100 with `torch 2.5.1, cuda 12.4`. See `benchmark.py` for an example on benchmarking (compiling all the model components). Compiling only the image encoder can be more flexible and also provide (a smaller) speed-up (set `compile_image_encoder: True` in the config).
-## Segment Anything Video Dataset
+```text
+ByteTrack
+```
 
-See [sav_dataset/README.md](sav_dataset/README.md) for details.
+实现：
 
-## Training SAM 2
+```text
+Vehicle ID
++
+Vehicle Mask
++
+Trajectory
+```
 
-You can train or fine-tune SAM 2 on custom datasets of images, videos, or both. Please check the training [README](training/README.md) on how to get started.
+---
 
-## Web demo for SAM 2
+## 3. 车辆面积统计
 
-We have released the frontend + backend code for the SAM 2 web demo (a locally deployable version similar to https://sam2.metademolab.com/demo). Please see the web demo [README](demo/README.md) for details.
+利用 SAM2 Mask 计算：
 
-## License
+```text
+Vehicle Pixel Area
+```
 
-The SAM 2 model checkpoints, SAM 2 demo code (front-end and back-end), and SAM 2 training code are licensed under [Apache 2.0](./LICENSE), however the [Inter Font](https://github.com/rsms/inter?tab=OFL-1.1-1-ov-file) and [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) used in the SAM 2 demo code are made available under the [SIL Open Font License, version 1.1](https://openfontlicense.org/open-font-license-official-text/).
+可以进一步进行：
 
-## Contributing
+```text
+Vehicle Size Analysis
+```
 
-See [contributing](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md).
+---
 
-## Contributors
+## 4. 特定车辆提取
 
-The SAM 2 project was made possible with the help of many contributors (alphabetical):
+自动生成：
 
-Karen Bergan, Daniel Bolya, Alex Bosenberg, Kai Brown, Vispi Cassod, Christopher Chedeau, Ida Cheng, Luc Dahlin, Shoubhik Debnath, Rene Martinez Doehner, Grant Gardner, Sahir Gomez, Rishi Godugu, Baishan Guo, Caleb Ho, Andrew Huang, Somya Jain, Bob Kamma, Amanda Kallet, Jake Kinney, Alexander Kirillov, Shiva Koduvayur, Devansh Kukreja, Robert Kuo, Aohan Lin, Parth Malani, Jitendra Malik, Mallika Malhotra, Miguel Martin, Alexander Miller, Sasha Mitts, William Ngan, George Orlin, Joelle Pineau, Kate Saenko, Rodrick Shepard, Azita Shokrpour, David Soofian, Jonathan Torres, Jenny Truong, Sagar Vaze, Meng Wang, Claudette Ward, Pengchuan Zhang.
+```text
+vehicle_1.png
+vehicle_2.png
+vehicle_3.png
+...
+```
 
-Third-party code: we use a GPU-based connected component algorithm adapted from [`cc_torch`](https://github.com/zsef123/Connected_components_PyTorch) (with its license in [`LICENSE_cctorch`](./LICENSE_cctorch)) as an optional post-processing step for the mask predictions.
+用于：
 
-## Citing SAM 2
+* 车辆检索
+* 车辆分类
+* 图像分析
+* 后续视觉任务
 
-If you use SAM 2 or the SA-V dataset in your research, please use the following BibTeX entry.
+---
 
-```bibtex
-@article{ravi2024sam2,
-  title={SAM 2: Segment Anything in Images and Videos},
-  author={Ravi, Nikhila and Gabeur, Valentin and Hu, Yuan-Ting and Hu, Ronghang and Ryali, Chaitanya and Ma, Tengyu and Khedr, Haitham and R{\"a}dle, Roman and Rolland, Chloe and Gustafson, Laura and Mintun, Eric and Pan, Junting and Alwala, Kalyan Vasudev and Carion, Nicolas and Wu, Chao-Yuan and Girshick, Ross and Doll{\'a}r, Piotr and Feichtenhofer, Christoph},
-  journal={arXiv preprint arXiv:2408.00714},
-  url={https://arxiv.org/abs/2408.00714},
-  year={2024}
-}
+# 📌 项目总结
+
+本项目实现了一个完整的：
+
+```text
+YOLOv7 + SAM2
+Vehicle Detection & Instance Segmentation Pipeline
+```
+
+核心流程：
+
+```text
+Input Image
+     ↓
+YOLOv7 Vehicle Detection
+     ↓
+Vehicle Bounding Boxes
+     ↓
+Confidence Filtering
+     ↓
+SAM2 Prompt
+     ↓
+Vehicle Instance Masks
+     ↓
+Transparent Vehicle Extraction
+     ↓
+Visualization
+```
+
+其中：
+
+**YOLOv7**
+
+负责：
+
+```text
+Object Detection
+Bounding Box
+Confidence
+```
+
+**SAM2**
+
+负责：
+
+```text
+Prompt-based Segmentation
+Pixel-level Vehicle Mask
+Instance Segmentation
+```
+
+最终形成：
+
+```text
+YOLOv7 Detection
+        ↓
+Bounding Box Prompt
+        ↓
+SAM2 Segmentation
+        ↓
+Vehicle Instance Mask
+```
+
+---
+
+# ⭐ Project Core
+
+> **Detection tells us where the vehicle is, while segmentation tells us which pixels belong to the vehicle.**
+
+本项目的核心并不是简单地分别运行 YOLOv7 和 SAM2，而是将：
+
+```text
+YOLOv7 Detection
+        ↓
+Bounding Box Prompt
+        ↓
+SAM2 Segmentation
+```
+
+组合成一个自动化的车辆实例分割流程。
+
+---
+
+# 📄 License
+
+本仓库包含 SAM2 原项目代码及相关组件。
+
+YOLOv7、SAM2 及其预训练模型分别遵循各自原项目的许可证和使用条款。
+
+本仓库主要用于：
+
+* 学习
+* 实验
+* 计算机视觉项目展示
+* YOLOv7 + SAM2 方法验证
+
+使用第三方代码时，请遵守对应项目的许可证。
+
+---
+
+# 👤 Author
+
+**YOLOv7 + SAM2 Vehicle Segmentation**
+
+Computer Vision Project
+
+Built with:
+
+```text
+Python
+PyTorch
+YOLOv7
+SAM2
+OpenCV
+NumPy
+Matplotlib
 ```
